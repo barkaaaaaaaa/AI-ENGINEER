@@ -1,0 +1,123 @@
+# Chat Sessions API
+
+Minimal REST API for chat sessions backed by OpenAI, with per-message token
+usage and cost tracking. Built for the PRO BUSINESS CENTER AI Engineer test
+task, Step 3 (core implementation).
+
+## Stack
+
+- Python 3.12, FastAPI
+- SQLAlchemy + SQLite (file-based, zero setup — see "Known limitations")
+- OpenAI Python SDK
+
+## Setup & run
+
+```bash
+python -m venv venv
+source venv/bin/activate          # Windows: venv\Scripts\activate
+pip install -r requirements.txt
+
+cp .env.example .env
+# edit .env and set OPENAI_API_KEY
+
+uvicorn app.main:app --reload
+```
+
+The API is served at `http://localhost:8000`. Tables are created
+automatically on startup (`Base.metadata.create_all`) — no separate
+migration step for this scope.
+
+Interactive docs: `http://localhost:8000/docs`
+
+## API
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/sessions` | Create a new chat session. Body: `{"title"?: str, "model"?: str}` |
+| `POST` | `/sessions/{id}/messages` | Send a user message, get the model's reply + usage + cost |
+| `GET` | `/sessions/{id}` | Get the session, full message history, and accumulated cost |
+
+### Example requests (curl)
+
+```bash
+# 1. Create a session
+curl -X POST http://localhost:8000/sessions \
+  -H "Content-Type: application/json" \
+  -d '{"title": "Test session"}'
+# -> {"id": "<session_id>", "title": "Test session", "model": "gpt-4o-mini", ...}
+
+# 2. Send a message
+curl -X POST http://localhost:8000/sessions/<session_id>/messages \
+  -H "Content-Type: application/json" \
+  -d '{"content": "What is the capital of France?"}'
+
+# 3. Get full history + accumulated cost
+curl http://localhost:8000/sessions/<session_id>
+```
+
+See also `requests.http` for the same requests in HTTP-file format
+(works with the REST Client extension in VS Code / JetBrains HTTP client).
+
+## Model & pricing
+
+Default model: **`gpt-4o-mini`**. Configurable per-session via the
+`model` field on session creation, or globally via `DEFAULT_MODEL` in `.env`.
+
+Rates used (USD per 1,000 tokens, snapshot at time of writing, see
+`app/services/pricing.py`):
+
+| Model | Prompt / 1K | Completion / 1K |
+|---|---|---|
+| `gpt-4o-mini` | $0.00015 | $0.0006 |
+| `gpt-4o` | $0.0025 | $0.01 |
+
+Rates are **not** fetched live — a static table is used per the task spec.
+Verified against OpenAI's public pricing as of August 2026. Update
+`MODEL_PRICING` in `app/services/pricing.py` if OpenAI's published rates
+change.
+
+Cost per message is calculated from `usage.prompt_tokens` /
+`usage.completion_tokens` returned by the OpenAI API, and stored on the
+`assistant` message row. The session's `total_cost_usd` / `total_tokens`
+(returned by `GET /sessions/{id}`) are aggregated with `SUM` over all
+messages at read time, rather than kept in a running counter — this avoids
+a counter drifting out of sync with the underlying rows if a request fails
+partway through.
+
+**Usage fields not accounted for:** the OpenAI SDK may return additional
+usage sub-fields for some models (e.g. `cached_tokens`, `reasoning_tokens`
+for o-series reasoning models). This implementation only reads
+`prompt_tokens` / `completion_tokens` / `total_tokens`; any other sub-fields
+are ignored and not billed for. Not relevant for the default `gpt-4o-mini`,
+but worth noting if the model is swapped.
+
+## Data model
+
+- **Session** — `id`, `title`, `model`, `status`, `created_at`, `updated_at`
+- **Message** — `id`, `session_id`, `role` (`user`/`assistant`), `content`,
+  `prompt_tokens`, `completion_tokens`, `total_tokens`, `cost_usd`, `created_at`
+
+## Error handling
+
+| Case | Response |
+|---|---|
+| Session not found | `404` |
+| Empty / invalid message content | `400` |
+| OpenAI API call fails (rate limit, timeout, auth, etc.) | `502`, details logged server-side |
+| Unknown model (no pricing entry) | `400` |
+| Database error | `500`, transaction rolled back |
+
+## Known limitations / out of scope for this timebox
+
+- No authentication — single shared namespace of sessions.
+- Full session history is sent as context on every message, with no
+  truncation or summarization. Long sessions will eventually hit the
+  model's context window; not handled here.
+- No streaming responses (SSE/WebSocket) — synchronous request/response only.
+- No automated test suite beyond a manual smoke-check during development
+  (not included in the repo).
+- No rate limiting / retry-with-backoff on OpenAI API errors — a failed
+  call surfaces as a `502` to the caller.
+- SQLite is used for zero-setup local running; swapping to PostgreSQL only
+  requires changing `DATABASE_URL` (SQLAlchemy handles the rest), no code
+  changes needed.
