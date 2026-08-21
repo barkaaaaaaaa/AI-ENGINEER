@@ -1,8 +1,16 @@
 # Chat Sessions API
 
 Minimal REST API for chat sessions backed by OpenAI, with per-message token
-usage and cost tracking. Built for the PRO BUSINESS CENTER AI Engineer test
-task, Step 3 (core implementation).
+usage and cost tracking, session reset, and per-message model selection.
+Built for the PRO BUSINESS CENTER AI Engineer test task (Step 3 core
+implementation + Step 4 change request).
+
+> **Upgrading a checkout from before Step 4?** The schema changed
+> (`Message.generation`, `Message.model`, `Session.current_generation`).
+> Tables are created via `Base.metadata.create_all`, which does not alter
+> existing tables — delete your local `chat.db` file and restart so it's
+> recreated with the new columns. No real migration tool is used for this
+> scope (see "Known limitations").
 
 ## Stack
 
@@ -34,8 +42,9 @@ Interactive docs: `http://localhost:8000/docs`
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/sessions` | Create a new chat session. Body: `{"title"?: str, "model"?: str}` |
-| `POST` | `/sessions/{id}/messages` | Send a user message, get the model's reply + usage + cost |
-| `GET` | `/sessions/{id}` | Get the session, full message history, and accumulated cost |
+| `POST` | `/sessions/{id}/messages` | Send a user message. Body: `{"content": str, "model"?: str}` — `model` optionally overrides the session default for this one message. Returns the model's reply + usage + cost. |
+| `GET` | `/sessions/{id}` | Get the session, active message history, and accumulated cost (scoped to the current generation — see Reset below) |
+| `POST` | `/sessions/{id}/reset` | Reset the session's active context. Session id is unchanged; a fresh, empty history starts; accumulated cost for the active context goes back to 0. |
 
 ### Example requests (curl)
 
@@ -53,6 +62,14 @@ curl -X POST http://localhost:8000/sessions/<session_id>/messages \
 
 # 3. Get full history + accumulated cost
 curl http://localhost:8000/sessions/<session_id>
+
+# 4. Send a message on a specific model for this one turn
+curl -X POST http://localhost:8000/sessions/<session_id>/messages \
+  -H "Content-Type: application/json" \
+  -d '{"content": "Explain it in more depth", "model": "gpt-4o"}'
+
+# 5. Reset the session (same id, fresh empty context, cost back to 0)
+curl -X POST http://localhost:8000/sessions/<session_id>/reset
 ```
 
 See also `requests.http` for the same requests in HTTP-file format
@@ -93,9 +110,36 @@ but worth noting if the model is swapped.
 
 ## Data model
 
-- **Session** — `id`, `title`, `model`, `status`, `created_at`, `updated_at`
+- **Session** — `id`, `title`, `model` (default model), `status`,
+  `current_generation`, `created_at`, `updated_at`
 - **Message** — `id`, `session_id`, `role` (`user`/`assistant`), `content`,
+  `generation`, `model` (model actually used for this message),
   `prompt_tokens`, `completion_tokens`, `total_tokens`, `cost_usd`, `created_at`
+
+## Reset & model selection — design decisions
+
+**Reset is a soft reset, not a delete.** `Session.current_generation` is an
+integer that increments on every reset; every `Message` is tagged with the
+`generation` it was created in. "Active" history/context/cost = messages
+where `generation == session.current_generation`. Reset just bumps the
+counter — the session id never changes, and old messages stay in the
+database (excluded from active history, not deleted). Chosen over hard
+delete because: it's non-destructive (no accidental data loss), the
+storage cost at this scale is negligible, and it leaves an audit trail —
+similar to how "clear conversation" works in most production chat
+products. The trade-off is a slightly less trivial query (filter by
+generation) instead of a plain `DELETE`.
+
+**Model selection is per-message, not per-session.** `POST
+/sessions/{id}/messages` accepts an optional `model` field; if omitted, it
+falls back to the session's default model set at creation. The session's
+default model itself is never changed by a message-level override — this
+was an assumption made explicit in the Step 4 impact assessment. Cost is
+always calculated from the model that was actually used for that specific
+call (stored on the message row), so a session can legitimately mix models
+across messages and each one is billed correctly. An unsupported model is
+rejected with `400` *before* calling OpenAI, so no request/cost is wasted
+on a model this service can't price.
 
 ## Error handling
 
@@ -116,6 +160,12 @@ but worth noting if the model is swapped.
 - No streaming responses (SSE/WebSocket) — synchronous request/response only.
 - No automated test suite beyond a manual smoke-check during development
   (not included in the repo).
+- No real migration tool (e.g. Alembic) — schema changes require deleting
+  and recreating the local SQLite file. Fine for this timebox/scope; a
+  production system would need proper migrations.
+- Reset only affects the current session's active context; archived
+  (pre-reset) generations are kept but there's no endpoint to view them —
+  not required by the spec, so not built, to keep scope minimal.
 - No rate limiting / retry-with-backoff on OpenAI API errors — a failed
   call surfaces as a `502` to the caller.
 - SQLite is used for zero-setup local running; swapping to PostgreSQL only

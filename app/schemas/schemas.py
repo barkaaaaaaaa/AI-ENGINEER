@@ -26,6 +26,7 @@ class SessionOut(BaseModel):
 
 class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=8000)
+    model: Optional[str] = None  # optional per-message override; falls back to session.model
 
 
 class MessageOut(BaseModel):
@@ -34,6 +35,7 @@ class MessageOut(BaseModel):
     id: str
     role: str
     content: str
+    model: Optional[str]
     prompt_tokens: Optional[int]
     completion_tokens: Optional[int]
     total_tokens: Optional[int]

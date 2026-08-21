@@ -27,10 +27,19 @@ def create_session(payload: SessionCreate, db: DbSession = Depends(get_db)):
     return session
 
 
+@router.post("/{session_id}/reset", response_model=SessionOut)
+def reset_session(session_id: str, db: DbSession = Depends(get_db)):
+    try:
+        session = chat_service.reset_session(db, session_id)
+    except SessionNotFoundError:
+        raise HTTPException(status_code=404, detail="session not found")
+    return session
+
+
 @router.post("/{session_id}/messages", response_model=SendMessageResponse)
 def send_message(session_id: str, payload: MessageCreate, db: DbSession = Depends(get_db)):
     try:
-        result = chat_service.send_message(db, session_id, payload.content)
+        result = chat_service.send_message(db, session_id, payload.content, payload.model)
     except SessionNotFoundError:
         raise HTTPException(status_code=404, detail="session not found")
     except UnknownModelError as exc:

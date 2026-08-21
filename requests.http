@@ -16,3 +16,15 @@ Content-Type: application/json
 
 ### Get session detail (full history + accumulated cost)
 GET http://localhost:8000/sessions/{{session_id}}
+
+### Send a message on a specific model for this one turn
+POST http://localhost:8000/sessions/{{session_id}}/messages
+Content-Type: application/json
+
+{
+  "content": "Explain it in more depth",
+  "model": "gpt-4o"
+}
+
+### Reset the session (same id, fresh empty context, cost back to 0)
+POST http://localhost:8000/sessions/{{session_id}}/reset
