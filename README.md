@@ -3,7 +3,8 @@
 Minimal REST API for chat sessions backed by OpenAI, with per-message token
 usage and cost tracking, session reset, and per-message model selection.
 Built for the PRO BUSINESS CENTER AI Engineer test task (Step 3 core
-implementation + Step 4 change request).
+implementation, Step 4 change request, Step 5 creative challenge — see
+"Tests" below for what was added there).
 
 > **Upgrading a checkout from before Step 4?** The schema changed
 > (`Message.generation`, `Message.model`, `Session.current_generation`).
@@ -36,6 +37,29 @@ automatically on startup (`Base.metadata.create_all`) — no separate
 migration step for this scope.
 
 Interactive docs: `http://localhost:8000/docs`
+
+## Tests (Step 5 creative challenge)
+
+The one thing chosen to make this "noticeably better": an automated test
+suite, closing the single gap the README itself flagged as deliberately
+skipped for the Step 3 timebox. Everything that was previously checked by
+hand — context history, reset behavior, per-message model selection, error
+handling — is now pinned down with `pytest`, using a mocked OpenAI client
+(no real/paid API calls run during tests) and an isolated SQLite file that
+never touches your real `chat.db`.
+
+```bash
+pip install -r requirements.txt   # includes pytest, already added
+pytest -v
+```
+
+19 tests, covering: session creation and defaults, sending a message
+(reply/usage/cost, and that OpenAI actually receives the full prior
+history, not just the latest message), `GET` history + accumulated cost,
+404/400 error cases, reset (id unchanged, active history/cost cleared,
+archived messages don't leak into the new context), and model selection
+(explicit override recorded and billed correctly, unsupported model
+rejected before any OpenAI call is made).
 
 ## API
 
@@ -158,8 +182,9 @@ on a model this service can't price.
   truncation or summarization. Long sessions will eventually hit the
   model's context window; not handled here.
 - No streaming responses (SSE/WebSocket) — synchronous request/response only.
-- No automated test suite beyond a manual smoke-check during development
-  (not included in the repo).
+- No automated test suite beyond what's covered in `tests/` (see "Tests"
+  section) — that covers the core service/API layer with a mocked OpenAI
+  client, but there's no CI pipeline running it automatically on push.
 - No real migration tool (e.g. Alembic) — schema changes require deleting
   and recreating the local SQLite file. Fine for this timebox/scope; a
   production system would need proper migrations.
