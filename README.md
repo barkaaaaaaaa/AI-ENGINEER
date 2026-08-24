@@ -6,35 +6,78 @@ Built for the PRO BUSINESS CENTER AI Engineer test task (Step 3 core
 implementation, Step 4 change request, Step 5 creative challenge — see
 "Tests" below for what was added there).
 
-> **Upgrading a checkout from before Step 4?** The schema changed
-> (`Message.generation`, `Message.model`, `Session.current_generation`).
-> Tables are created via `Base.metadata.create_all`, which does not alter
-> existing tables — delete your local `chat.db` file and restart so it's
-> recreated with the new columns. No real migration tool is used for this
-> scope (see "Known limitations").
+**Stack:** Python 3.12, FastAPI, SQLAlchemy + SQLite (file-based, zero
+setup — see "Known limitations"), OpenAI Python SDK.
 
-## Stack
+## Prerequisites
 
-- Python 3.12, FastAPI
-- SQLAlchemy + SQLite (file-based, zero setup — see "Known limitations")
-- OpenAI Python SDK
+- **Python 3.10 or newer** — check with `python --version` (or `python3
+  --version` on macOS/Linux). If you don't have it, download from
+  [python.org](https://www.python.org/downloads/).
+- **Git** — to clone the repository.
+- **An OpenAI API key with available balance** — create one at
+  [platform.openai.com](https://platform.openai.com/api-keys). Without a
+  positive balance, session/history endpoints will still work, but sending
+  a message will fail with a `502` (see "Error handling" below).
 
-## Setup & run
+## Setup & run — step by step
 
 ```bash
+# 1. Clone the repository and enter it
+git clone https://github.com/barkaaaaaaaa/AI-ENGINEER.git
+cd AI-ENGINEER
+
+# 2. Create and activate a virtual environment
 python -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
+# on Windows:
+venv\Scripts\activate
+# on macOS/Linux:
+source venv/bin/activate
+# Your terminal prompt should now start with "(venv)" — if it doesn't,
+# the activation didn't work; re-run the command for your OS above.
+
+# 3. Install dependencies
 pip install -r requirements.txt
 
+# 4. Create your local environment file from the template
 cp .env.example .env
-# edit .env and set OPENAI_API_KEY
+# on Windows, use: copy .env.example .env
 
+# 5. Open .env in any text editor and replace the placeholder with your
+#    real OpenAI key:
+#    OPENAI_API_KEY=sk-your-key-here   ->   OPENAI_API_KEY=sk-...(your real key)
+
+# 6. Start the server
 uvicorn app.main:app --reload
 ```
 
-The API is served at `http://localhost:8000`. Tables are created
-automatically on startup (`Base.metadata.create_all`) — no separate
-migration step for this scope.
+You should see a line like `Uvicorn running on http://127.0.0.1:8000`.
+Leave this terminal window open — the server keeps running there. A local
+`chat.db` SQLite file is created automatically on first run; no separate
+database setup is needed.
+
+## Quick verification (no coding required)
+
+The easiest way to check everything works, with no command-line tools
+needed: open **`http://127.0.0.1:8000/docs`** in your browser. This is an
+interactive page (Swagger UI) listing every endpoint, where you can click
+"Try it out" on any of them, fill in the fields, and press "Execute" to
+send a real request and see the response — directly in the browser.
+
+Suggested check, in order:
+1. `POST /sessions` → "Try it out" → Execute with an empty/default body →
+   copy the `id` from the response.
+2. `POST /sessions/{session_id}/messages` → paste the `id` → body
+   `{"content": "Hello"}` → Execute → you should get a real reply plus
+   token usage and cost.
+3. `GET /sessions/{session_id}` → paste the same `id` → Execute → you
+   should see the full history and the accumulated cost.
+4. `POST /sessions/{session_id}/reset` → paste the same `id` → Execute →
+   the `id` in the response is unchanged.
+5. `GET /sessions/{session_id}` again → history is now empty, cost is 0.
+
+If you prefer curl or an HTTP client instead of the browser, see "Example
+requests" below and `requests.http` in the repo.
 
 Interactive docs: `http://localhost:8000/docs`
 
@@ -49,9 +92,12 @@ handling — is now pinned down with `pytest`, using a mocked OpenAI client
 never touches your real `chat.db`.
 
 ```bash
-pip install -r requirements.txt   # includes pytest, already added
 pytest -v
 ```
+
+Expected output ends with `19 passed`. (Requires the same `venv` +
+`pip install -r requirements.txt` from the Setup section above — `pytest`
+was already included there.)
 
 19 tests, covering: session creation and defaults, sending a message
 (reply/usage/cost, and that OpenAI actually receives the full prior
